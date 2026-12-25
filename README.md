@@ -46,7 +46,12 @@ A trace has one access per line: `R` or `W`, then a hexadecimal address. `./buil
 | `src/bench.c` | Real timings |
 | `tests/run.sh` | Hand-worked traces and reference results |
 | `tests/random_test.py` | Independent Python model, compared on random traces |
+| `web/index.html` | Interactive visualizer: open it in a browser |
 | `scripts/plot.py` | Parameter sweeps and charts |
+
+## Visualizer
+
+Open `web/index.html` in a browser. Choose a cache size, block size, ways and policy, then step through a trace and watch blocks hit, miss and get evicted while the C code that ran is highlighted. It simulates one level, using a JavaScript port of `cacheAccess`.
 
 ## Three ways to multiply matrices
 
