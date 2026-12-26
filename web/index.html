@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CPU cache visualizer</title>
+<meta name="claude:search" content="An interactive CPU cache simulator. Choose cache size, block size, ways and LRU or FIFO, then step through memory reads and writes and watch blocks hit, miss, get evicted and written back, while the C code that ran is highlighted. Steel grey control-panel look with red for misses. Also a cache visualizer or computer architecture teaching demo.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--ink:light-dark(#0d0f11,#f1f3f5);--soft:light-dark(#454d54,#a9b2ba);--panel:light-dark(#fff,#23282d);--line:light-dark(#a9b3bb,#454d55);--red:light-dark(#d01f13,#ff6a5e);--redbg:light-dark(#fde3e0,#4a1f1c);--on:light-dark(#fff,#16191c);--hitbg:light-dark(#dfe5ea,#3a434b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:24px max(4vw,16px)}.in{max-width:1240px;margin:auto}
+.white{background:var(--panel)}
+h1,h2{font-family:"Inter Tight",Inter,system-ui,sans-serif;font-weight:600;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,4vw,44px)}h2{font-size:24px;margin-bottom:12px}
+p{margin:0;max-width:68ch}
+code,pre,.m,textarea{font-variant-ligatures:none;font-family:"JetBrains Mono",ui-monospace,monospace}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+label{display:grid;gap:4px;font-size:14px;color:var(--soft)}
+select,button,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px}
+select,button{min-height:44px;padding:0 12px}select{max-width:100%}
+button{cursor:pointer;font-weight:600}button.main{background:var(--ink);color:var(--on);border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.top{display:grid;gap:18px}
+.stage{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px;margin-top:20px;align-items:start}
+@media(min-width:681px){.stage{grid-template-rows:auto 1fr}.stage .now{grid-column:2;grid-row:1/3}}
+#cache{display:grid;gap:8px}
+.set{background:var(--panel);border-radius:4px;padding:8px;display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;align-items:center;font-size:14px}
+.set.on{box-shadow:0 0 0 2px var(--ink)}
+.ways{display:grid;gap:4px}
+.cell{min-height:50px;border:1px dashed var(--line);border-radius:3px;padding:5px 6px;font-size:14px;line-height:1.35;color:var(--soft);overflow:hidden;position:relative}
+.cell.v{border-style:solid;background:var(--bg);color:var(--ink)}
+.cell small{display:block;font-size:13px;color:var(--soft)}
+.cell.hit{background:var(--ink);color:var(--on)}.cell.miss{background:light-dark(#d01f13,#ff6a5e);color:var(--on);border-color:transparent}
+.cell.hit small,.cell.miss small{color:inherit}
+.cell.d::after{content:"";position:absolute;right:0;top:0;border:7px solid;border-left-color:transparent;border-bottom-color:transparent}
+.key{font-size:14px;color:var(--soft);margin-top:10px}
+#word{font:600 clamp(44px,6vw,72px)/1 "Inter Tight",Inter,sans-serif}
+#word.miss{color:var(--red)}
+#say{min-height:4.5em;margin-top:8px}
+.bits{display:flex;gap:3px;margin:12px 0}.bits div{background:var(--panel);padding:8px 10px;border-radius:3px;flex:1 1 0;font-size:14px;color:var(--soft)}
+.bits b{display:block;color:var(--ink);font-size:18px;overflow-wrap:anywhere}
+.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 16px;margin:0}
+.nums div{border-top:2px solid var(--ink);padding-top:4px}.nums dt{font-size:14px;color:var(--soft)}.nums dd{margin:0;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+#strip{display:flex;gap:3px;height:30px;margin-top:16px;align-items:end}
+#strip i{flex:1 1 0;background:var(--ink);height:12px}#strip i.miss{background:light-dark(#d01f13,#ff6a5e);height:30px}#strip i.no{background:none}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px;align-items:start}
+pre{margin:0;background:var(--panel);padding:10px 4px;border-radius:4px;overflow-x:auto;font-size:13px;line-height:1.65}
+pre span{display:block;padding:0 8px;color:var(--soft);min-width:max-content;border-radius:2px}
+pre span.ran{background:var(--hitbg);color:var(--ink);font-weight:600}pre.miss span.ran{background:var(--redbg)}
+.bar{display:grid;grid-template-columns:92px minmax(0,1fr) 64px;gap:10px;align-items:center;font-size:15px;margin:8px 0}
+.bar i{display:block;height:22px;background:var(--soft)}.bar.now{font-weight:600}.bar.now i{background:light-dark(#d01f13,#ff6a5e)}.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+textarea{width:100%;height:220px;padding:10px;resize:vertical;background:var(--bg)}
+#err{color:var(--red);font-weight:600;min-height:1.5em}
+.note{color:var(--soft);font-size:15px;margin:8px 0 12px}
+@media(max-width:680px){.stage,.two{grid-template-columns:minmax(0,1fr)}.set{grid-template-columns:44px minmax(0,1fr)}#say{min-height:6em}.w8 .ways{grid-template-columns:repeat(4,minmax(0,1fr))!important}.w8 .cell{font-size:13px;padding:4px 3px}.w8 .cell small{display:none}.row label{flex:1 1 130px}.row select{width:100%}}
+@media(min-width:681px) and (max-width:1000px){.w8 .cell small{display:none}.w8 .cell{padding:5px 4px;font-size:13px}}
+</style>
+</head>
+<body>
+<header class="band"><div class="in top">
+  <h1>CPU cache visualizer</h1>
+  <div class="row">
+    <label for="preset">Trace<select id="preset"></select></label>
+    <label for="size">Cache size<select id="size"></select></label>
+    <label for="block">Block size<select id="block"></select></label>
+    <label for="ways">Ways<select id="ways"></select></label>
+    <label for="policy">Replacement<select id="policy"><option value="lru">LRU</option><option value="fifo">FIFO</option></select></label>
+  </div>
+  <div class="row">
+    <button id="step" class="main">Step</button><button id="play">Play</button><button id="back">Back</button><button id="end">Run to end</button><button id="reset">Reset</button>
+    <label for="speed">Speed<select id="speed"><option value="1">1 per second</option><option value="4" selected>4 per second</option><option value="20">20 per second</option><option value="400">400 per second</option></select></label>
+  </div>
+  <div class="stage" style="margin-top:0">
+    <section aria-label="Cache contents">
+      <div id="cache"></div>
+      <p class="key">Each panel is a set and each box inside it is a line, showing the address of the block it holds. A folded corner marks a modified (dirty) line.</p>
+    </section>
+    <section class="now" aria-label="Current access">
+      <div id="word"></div>
+      <p id="say" aria-live="polite"></p>
+      <div class="bits" id="bits"></div>
+      <dl class="nums" id="nums"></dl>
+      <div id="strip" role="img" aria-label="Recent accesses: tall red bars are misses, short bars are hits"></div>
+      <p class="key">Last 40 accesses. Tall red bars are misses.</p>
+    </section>
+    <section>
+      <h2>The code that just ran</h2>
+      <pre id="code" tabindex="0" aria-label="C source of cacheAccess"></pre>
+      <p class="note">From <code>src/cache.c</code>, with the calls to L2 left out because this page shows one level.</p>
+    </section>
+  </div>
+</div></header>
+<main class="band white"><div class="in two">
+  <section>
+    <h2>Would more ways help?</h2>
+    <p class="note" id="cmpnote"></p>
+    <div id="cmp"></div>
+  </section>
+  <section>
+    <h2>Your own trace</h2>
+    <p class="note">One access per line: <code>R</code> or <code>W</code>, then a hexadecimal address.</p>
+    <label for="text">Trace text<textarea id="text" spellcheck="false" autocomplete="off"></textarea></label>
+    <p id="err" role="alert"></p>
+    <button id="load">Load this trace</button>
+  </section>
+</div></main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const hex = n => '0x' + n.toString(16);
+
+/* Traces: the same loops as src/trace.c, at N = 16. */
+function matrix(kind) {
+  const n = 16, out = [];
+  const touch = (op, m, r, c) => out.push(op + ' ' + (0x100000 + 8 * (m * n * n + r * n + c)).toString(16));
+  for (let i = 0; i < n; i++) for (let x = 0; x < n; x++) {
+    if (kind === 'naive') {
+      for (let k = 0; k < n; k++) { touch('R', 0, i, k); touch('R', 1, k, x); }
+      touch('W', 2, i, x);
+    } else {
+      touch('R', 0, i, x);
+      for (let j = 0; j < n; j++) { touch('R', 1, x, j); touch('R', 2, i, j); touch('W', 2, i, j); }
+    }
+  }
+  return out.join('\n');
+}
+/* name, trace, size, block, ways, policy */
+const presets = [
+  ['Naive matrix multiply, 16 x 16', () => matrix('naive'), 512, 64, 2, 'lru'],
+  ['Reordered matrix multiply, 16 x 16', () => matrix('reordered'), 512, 64, 2, 'lru'],
+  ['Same block hits', () => 'R 0\nR 8\nR 3f\nR 40', 128, 64, 1, 'lru'],
+  ['Two blocks clash', () => 'R 0\nR 80\nR 0', 128, 64, 1, 'lru'],
+  ['LRU keeps the recent block', () => 'R 0\nR 40\nR 0\nR 80\nR 0', 128, 64, 2, 'lru'],
+  ['FIFO drops the oldest block', () => 'R 0\nR 40\nR 0\nR 80\nR 0', 128, 64, 2, 'fifo'],
+  ['Dirty line written back', () => 'W 0\nR 80', 128, 64, 1, 'lru'],
+];
+const CUSTOM = 'custom';
+
+/* [source line, the parts of the function it belongs to] */
+const code = [
+  ['uint64_t block = address / c->blockSize;', 'all'],
+  ['uint64_t index = block % c->sets;', 'all'],
+  ['uint64_t tag = block / c->sets;', 'all'],
+  ['Line *set = &c->lines[index * c->ways];', 'all'],
+  ['c->clock++;', 'all'],
+  ['', ''],
+  ['for (int i = 0; i < c->ways; i++) {', 'all'],
+  ['  if (set[i].valid && set[i].tag == tag) {', 'all'],
+  ['    c->hits++;', 'hit'],
+  ['    if (c->policy == LRU) set[i].stamp = c->clock;', 'hit'],
+  ['    if (isWrite) set[i].dirty = true;', 'hit'],
+  ['    return;', 'hit'],
+  ['  }', ''],
+  ['}', ''],
+  ['', ''],
+  ['c->misses++;', 'miss'],
+  ['Line *victim = &set[0];', 'miss'],
+  ['for (int i = 0; i < c->ways; i++) {', 'miss'],
+  ['  if (!set[i].valid) { victim = &set[i]; break; }', 'miss'],
+  ['  if (set[i].stamp < victim->stamp) victim = &set[i];', 'scan'],
+  ['}', ''],
+  ['', ''],
+  ['if (victim->valid) {', 'miss'],
+  ['  c->evictions++;', 'evict'],
+  ['  if (victim->dirty) {', 'evict'],
+  ['    c->writebacks++;', 'wb'],
+  ['  }', ''],
+  ['}', ''],
+  ['*victim = (Line){.valid = true, .dirty = isWrite,', 'miss'],
+  ['                 .tag = tag, .stamp = c->clock};', 'miss'],
+];
+
+/* The simulator: a port of cacheAccess. */
+function create(size, block, ways, policy) {
+  const sets = size / block / ways;
+  return { block, sets, ways, policy, clock: 0, hits: 0, misses: 0, evictions: 0, writebacks: 0,
+    lines: Array.from({ length: sets * ways }, () => ({ valid: false, dirty: false, tag: 0, stamp: 0 })) };
+}
+function access(c, a) {
+  const b = Math.floor(a.addr / c.block), index = b % c.sets, tag = Math.floor(b / c.sets), first = index * c.ways;
+  const info = { index, tag, offset: a.addr % c.block, hit: true, evicted: null, wb: false };
+  c.clock++;
+  for (let i = first; i < first + c.ways; i++) {
+    const l = c.lines[i];
+    if (l.valid && l.tag === tag) {
+      c.hits++;
+      if (c.policy === 'lru') l.stamp = c.clock;
+      if (a.write) l.dirty = true;
+      info.line = i;
+      return info;
+    }
+  }
+  c.misses++;
+  info.hit = false;
+  let v = first;
+  for (let i = first; i < first + c.ways; i++) {
+    if (!c.lines[i].valid) { v = i; break; }
+    if (c.lines[i].stamp < c.lines[v].stamp) v = i;
+  }
+  const old = c.lines[v];
+  if (old.valid) {
+    c.evictions++;
+    info.evicted = blockAddress(c, v);
+    if (old.dirty) { c.writebacks++; info.wb = true; }
+  }
+  c.lines[v] = { valid: true, dirty: a.write, tag, stamp: c.clock };
+  info.line = v;
+  return info;
+}
+const blockAddress = (c, i) => (c.lines[i].tag * c.sets + Math.floor(i / c.ways)) * c.block;
+
+function parse(text) {
+  const out = [];
+  text.split('\n').forEach((line, i) => {
+    if (!line.trim()) return;
+    const m = /^\s*([RW])\s+(?:0x)?([0-9a-f]{1,12})\s*$/i.exec(line);
+    if (!m || !/[RW]/.test(m[1])) throw Error(`Line ${i + 1} should look like "R 1f40", with up to 12 hex digits.`);
+    out.push({ write: m[1] === 'W', addr: parseInt(m[2], 16) });
+  });
+  if (!out.length) throw Error('The trace is empty. Add at least one line.');
+  if (out.length > 100000) throw Error('That trace is too long for this page. Use up to 100,000 lines.');
+  return out;
+}
+
+let state = { preset: '0', size: 512, block: 64, ways: 2, policy: 'lru', text: '', pos: 0 };
+let trace = [], cache, last = null, recent = [], timer = null;
+
+const options = (id, list, label) => { $(id).innerHTML = list.map(v => `<option value="${v}">${label(v)}</option>`).join(''); };
+$('preset').innerHTML = presets.map((p, i) => `<option value="${i}">${p[0]}</option>`).join('') + `<option value="${CUSTOM}">Your own trace</option>`;
+options('size', [128, 256, 512, 1024], v => v + ' bytes');
+options('block', [32, 64], v => v + ' bytes');
+$('code').innerHTML = code.map(([s]) => `<span>${s.replace(/&/g, '&amp;').replace(/</g, '&lt;') || ' '}</span>`).join('');
+
+function one() {
+  last = access(cache, trace[state.pos++]);
+  recent.push(last.hit);
+  if (recent.length > 40) recent.shift();
+}
+function goTo(pos) {  // replay from the start: simple, and quick at these sizes
+  cache = create(state.size, state.block, state.ways, state.policy);
+  state.pos = 0; last = null; recent = [];
+  while (state.pos < Math.min(pos, trace.length)) one();
+}
+function stop() { cancelAnimationFrame(timer); timer = null; $('play').textContent = 'Play'; }
+function play() {
+  if (timer !== null) return stop();
+  if (state.pos >= trace.length) goTo(0);
+  $('play').textContent = 'Pause';
+  let before = performance.now(), due = 1;
+  const tick = now => {
+    due = Math.min(due + (now - before) / 1000 * +$('speed').value, 400);
+    before = now;
+    const moved = due >= 1;
+    while (due >= 1 && state.pos < trace.length) { one(); due--; }
+    if (moved) draw();
+    if (state.pos >= trace.length) return stop();
+    timer = requestAnimationFrame(tick);
+  };
+  timer = requestAnimationFrame(tick);
+}
+
+function configure(pos) {  // after any setting or trace change
+  stop();
+  const lines = state.size / state.block;
+  if (state.ways > lines) state.ways = lines;
+  const choices = [1, 2, 4, 8, 16, 32].filter(w => w <= lines);
+  options('ways', choices, w => w === lines ? `${w} (fully associative)` : w === 1 ? '1 (direct-mapped)' : w);
+  for (const k of ['preset', 'size', 'block', 'ways', 'policy']) $(k).value = state[k];
+  goTo(pos);
+  $('cmp').innerHTML = choices.map(w => {
+    const c = create(state.size, state.block, w, state.policy);
+    trace.forEach(a => access(c, a));
+    const rate = 100 * c.misses / trace.length;
+    return `<div class="bar${w === state.ways ? ' now' : ''}"><span>${w} way${w > 1 ? 's' : ''}</span><i style="width:${rate}%"></i><span>${rate.toFixed(1)}%</span></div>`;
+  }).join('');
+  $('cmpnote').textContent = `Miss rate for the whole trace at ${state.size} bytes with ${state.policy.toUpperCase()}. Your current setting is in red.`;
+  draw();
+}
+
+function explain() {
+  if (!last) return `The cache is empty. The trace has ${trace.length.toLocaleString()} accesses. Press Step to make the first one.`;
+  const a = trace[state.pos - 1], what = `${a.write ? 'Write to' : 'Read of'} ${hex(a.addr)}. `;
+  if (last.hit) return what + `Its block is already in set ${last.index}.` + (a.write ? ' The line is now modified, so it must be written back before it is replaced.' : '');
+  if (last.evicted === null) return what + `Its block is not in set ${last.index}, so it is loaded into an empty line.`;
+  return what + `Set ${last.index} is full, so block ${hex(last.evicted)} is evicted: it was ${state.policy === 'lru' ? 'used longest ago' : 'loaded first'}.` + (last.wb ? ' It had been modified, so it is written back first.' : '');
+}
+
+function draw() {
+  const c = cache, kind = last ? (last.hit ? 'hit' : 'miss') : '';
+  $('word').textContent = last ? (last.hit ? 'Hit' : 'Miss') : 'Ready';
+  $('word').className = kind;
+  $('say').textContent = explain();
+
+  const cols = Math.min(c.ways, 8), wide = c.ways === 1 ? '130px' : c.ways === 2 ? '230px' : '100%';
+  $('cache').className = cols === 8 ? 'w8' : '';
+  $('cache').style.gridTemplateColumns = `repeat(auto-fill,minmax(min(${wide},100%),1fr))`;
+  let html = '';
+  for (let s = 0; s < c.sets; s++) {
+    html += `<div class="set${last && last.index === s ? ' on' : ''}"><span>Set ${s}</span><div class="ways" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">`;
+    for (let i = s * c.ways; i < (s + 1) * c.ways; i++) {
+      const l = c.lines[i], cls = (l.valid ? ' v' : '') + (l.dirty ? ' d' : '') + (last && last.line === i ? ' ' + kind : '');
+      html += `<div class="cell${cls}">` + (l.valid ? `<span class="m">${blockAddress(c, i).toString(16)}</span><small>stamp ${l.stamp}</small>` : 'empty') + '</div>';
+    }
+    html += '</div></div>';
+  }
+  $('cache').innerHTML = html;
+
+  const parts = last ? [last.tag, last.index, last.offset] : ['–', '–', '–'];
+  $('bits').innerHTML = ['Tag (hex)', 'Set index', 'Offset (hex)'].map((n, i) => `<div>${n}<b class="m">${parts[i].toString(i === 1 ? 10 : 16)}</b></div>`).join('');
+  const done = c.hits + c.misses;
+  $('nums').innerHTML = [['Accesses', done], ['Hits', c.hits], ['Misses', c.misses], ['Evictions', c.evictions], ['Writebacks', c.writebacks],
+    ['Miss rate', done ? (100 * c.misses / done).toFixed(2) + '%' : '–']].map(([k, v]) => `<div><dt>${k}</dt><dd>${v.toLocaleString()}</dd></div>`).join('');
+  $('strip').innerHTML = Array.from({ length: 40 }, (_, i) => i < recent.length ? `<i class="${recent[i] ? '' : 'miss'}"></i>` : '<i class="no"></i>').join('');
+
+  const ran = { all: !!last, hit: kind === 'hit', miss: kind === 'miss', evict: !!last && last.evicted !== null,
+    scan: kind === 'miss' && (last.evicted !== null || last.line % c.ways > 0), wb: !!last && last.wb };
+  $('code').className = kind;
+  [...$('code').children].forEach((e, i) => { e.className = ran[code[i][1]] ? 'ran' : ''; });
+  $('back').disabled = $('reset').disabled = state.pos === 0;
+  $('step').disabled = $('end').disabled = state.pos >= trace.length;
+}
+
+function usePreset(i, pos) {
+  const [, make, size, block, ways, policy] = presets[i];
+  state = { preset: String(i), size, block, ways, policy, text: make(), pos: 0 };
+  $('text').value = state.text; $('err').textContent = '';
+  trace = parse(state.text);
+  configure(pos);
+}
+function loadText() {
+  try {
+    trace = parse($('text').value);
+    state.text = $('text').value; state.preset = CUSTOM; $('err').textContent = '';
+    configure(0);
+  } catch (e) { $('err').textContent = e.message; }
+}
+const step = () => { stop(); if (state.pos < trace.length) { one(); draw(); } };
+const back = () => { stop(); if (state.pos) { goTo(state.pos - 1); draw(); } };
+
+$('preset').onchange = e => { if (e.target.value === CUSTOM) { state.preset = CUSTOM; $('text').focus(); } else usePreset(+e.target.value, 0); };
+for (const k of ['size', 'block', 'ways', 'policy']) $(k).onchange = e => { state[k] = k === 'policy' ? e.target.value : +e.target.value; configure(0); };
+$('step').onclick = step; $('back').onclick = back; $('play').onclick = play; $('load').onclick = loadText;
+$('end').onclick = () => { stop(); while (state.pos < trace.length) one(); draw(); };
+$('reset').onclick = () => { stop(); goTo(0); draw(); };
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || /SELECT|TEXTAREA|PRE/.test(e.target.tagName)) return;
+  if (e.key === 'ArrowRight') step(); else if (e.key === 'ArrowLeft') back();
+});
+
+function start(d) {
+  if (d && d.state) {
+    state = d.state; $('text').value = d.draft;
+    try { trace = parse(state.text); configure(state.pos); return; } catch (e) { /* fall through to the default */ }
+  }
+  usePreset(0, 34);  // open mid-run, where columns of B already clash
+}
+start(window.claude?.hot?.data);
+window.claude?.hot?.snapshot(() => ({ state, draft: $('text').value }));
+}
+</script>
+</body>
+</html>
